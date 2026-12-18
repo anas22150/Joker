@@ -945,7 +945,7 @@ def teacher_tasks():
         LEFT JOIN exams e ON ta.item_type='exam' AND e.id=ta.item_id
         LEFT JOIN content c ON ta.item_type='content' AND c.id=ta.item_id
         ORDER BY ta.created_at DESC LIMIT 250""").fetchall()
-    return render_template("teacher_tasks.html", content_rows=content_rows, exam_rows=exam_rows, rows=rows)
+    return render_template("teacher_tasks.html", content_rows=content_rows, exam_rows=exam_rows, rows=rows, now_iso=datetime.now().isoformat(timespec="minutes"))
 
 
 @app.route("/teacher/results")
