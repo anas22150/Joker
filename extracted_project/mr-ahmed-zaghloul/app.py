@@ -108,6 +108,10 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_task_assignments_user ON task_assignments(user_id, created_at DESC);
         """)
+        task_cols = {row[1] for row in d.execute("PRAGMA table_info(task_assignments)")}
+        if "due_at" not in task_cols:
+            d.execute("ALTER TABLE task_assignments ADD COLUMN due_at TEXT")
+        d.commit()
         # Safe, one-time admin password migration. The password is stored as a hash,
         # and the migration marker prevents future restarts from resetting it again.
         columns = {row[1] for row in d.execute("PRAGMA table_info(users)").fetchall()}
@@ -167,6 +171,41 @@ def init_db():
                 )
             d.execute("INSERT INTO app_settings(key,value) VALUES('admin_password_reset_v1','done')")
         d.commit()
+
+def apply_expired_exam_tasks(d):
+    """Record one zero-score attempt for every expired exam assignment not submitted."""
+    now = datetime.now()
+    expired = d.execute(
+        """SELECT ta.user_id, ta.item_id, ta.due_at
+           FROM task_assignments ta
+           WHERE ta.item_type='exam' AND ta.due_at IS NOT NULL AND ta.due_at<=?
+             AND NOT EXISTS (
+               SELECT 1 FROM attempts a
+               WHERE a.exam_id=ta.item_id AND a.user_id=ta.user_id
+             )""",
+        (now.isoformat(timespec="seconds"),)
+    ).fetchall()
+    created = 0
+    for task in expired:
+        total = d.execute(
+            "SELECT COALESCE(SUM(points),0) FROM questions WHERE exam_id=?",
+            (task["item_id"],)
+        ).fetchone()[0]
+        # A second check protects against duplicate task rows for the same exam/student.
+        exists = d.execute(
+            "SELECT 1 FROM attempts WHERE exam_id=? AND user_id=? LIMIT 1",
+            (task["item_id"], task["user_id"])
+        ).fetchone()
+        if not exists:
+            d.execute(
+                "INSERT INTO attempts(exam_id,user_id,score,total,submitted_at) VALUES(?,?,0,?,?)",
+                (task["item_id"], task["user_id"], total, task["due_at"])
+            )
+            created += 1
+    if created:
+        d.commit()
+    return created
+
 
 def valid_session():
     user_id = session.get("user_id")
@@ -349,6 +388,7 @@ def change_password():
 @login_required
 def dashboard():
     d=db()
+    apply_expired_exam_tasks(d)
     if session["role"]=="teacher":
         students=d.execute("SELECT COUNT(*) n FROM users WHERE role='student'").fetchone()["n"]
         contents=d.execute("SELECT COUNT(*) n FROM content").fetchone()["n"]
@@ -797,6 +837,7 @@ def delete_exam(exam_id):
 @login_required
 def take_exam(exam_id):
     d=db()
+    apply_expired_exam_tasks(d)
     exam=d.execute("SELECT * FROM exams WHERE id=?",(exam_id,)).fetchone()
     if not exam or (session["role"]!="teacher" and (exam["grade"]!=session["grade"] or not exam["published"])): abort(404)
     if session["role"]=="teacher": abort(403)
@@ -855,6 +896,17 @@ def teacher_tasks():
         except (TypeError, ValueError):
             item_id = 0
         message = request.form.get("message", "").strip()
+        due_at = None
+        if item_type == "exam":
+            raw_due = request.form.get("due_at", "").strip()
+            try:
+                due_at = datetime.fromisoformat(raw_due).replace(second=0, microsecond=0).isoformat(timespec="seconds")
+            except (TypeError, ValueError):
+                flash("حدد موعدًا نهائيًا صحيحًا للامتحان.", "danger")
+                return redirect(url_for("teacher_tasks"))
+            if datetime.fromisoformat(due_at) <= datetime.now():
+                flash("يجب أن يكون الموعد النهائي في المستقبل.", "danger")
+                return redirect(url_for("teacher_tasks"))
         if item_type == "exam":
             item = d.execute("SELECT id,title,grade FROM exams WHERE id=?", (item_id,)).fetchone()
         elif item_type == "content":
@@ -875,8 +927,8 @@ def teacher_tasks():
                 else:
                     done = d.execute("SELECT 1 FROM views WHERE content_id=? AND user_id=? LIMIT 1", (item_id, student["id"])).fetchone()
                 if not done:
-                    d.execute("INSERT INTO task_assignments(user_id,item_type,item_id,message,created_at) VALUES(?,?,?,?,?)",
-                              (student["id"], item_type, item_id, message, now))
+                    d.execute("INSERT INTO task_assignments(user_id,item_type,item_id,message,created_at,due_at) VALUES(?,?,?,?,?,?)",
+                              (student["id"], item_type, item_id, message, now, due_at))
                     added += 1
             d.commit()
             flash(f"تم إرسال التكليف إلى {added} طالب لم يُكملوا المطلوب من صف {item['grade']}.", "success" if added else "info")
@@ -884,6 +936,7 @@ def teacher_tasks():
 
     content_rows = d.execute("SELECT id,title,grade FROM content ORDER BY created_at DESC").fetchall()
     exam_rows = d.execute("SELECT id,title,grade FROM exams ORDER BY created_at DESC").fetchall()
+    apply_expired_exam_tasks(d)
     rows = d.execute("""SELECT ta.*,u.name,u.code,u.grade,
         CASE WHEN ta.item_type='exam' THEN e.title ELSE c.title END AS title,
         CASE WHEN ta.item_type='exam' THEN EXISTS(SELECT 1 FROM attempts a WHERE a.exam_id=ta.item_id AND a.user_id=ta.user_id)
@@ -898,7 +951,9 @@ def teacher_tasks():
 @app.route("/teacher/results")
 @teacher_required
 def results():
-    rows=db().execute("""
+    d = db()
+    apply_expired_exam_tasks(d)
+    rows=d.execute("""
         SELECT attempts.*,users.name,users.code,users.grade,exams.title
         FROM attempts
         JOIN users ON users.id=attempts.user_id
