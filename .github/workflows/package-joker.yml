@@ -1,0 +1,119 @@
+name: Build complete JOKER ZIP
+
+on:
+  push:
+    paths:
+      - '.github/workflows/package-joker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare, validate, and package project
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, zipfile, shutil, pathlib, sqlite3, compileall, sys
+
+          repo = pathlib.Path.cwd()
+          source_zip = repo / "JOKER-Complete-Updated-Tasks.zip"
+          if not source_zip.exists():
+              raise SystemExit("ERROR: source ZIP not found")
+
+          work = repo / "_joker_build"
+          if work.exists():
+              shutil.rmtree(work)
+          work.mkdir()
+
+          with zipfile.ZipFile(source_zip) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit(f"ERROR: damaged ZIP member: {bad}")
+              z.extractall(work)
+
+          apps = list(work.rglob("app.py"))
+          if not apps:
+              raise SystemExit("ERROR: app.py not found inside source ZIP")
+          app = max(apps, key=lambda p: len(p.read_text(encoding="utf-8", errors="ignore")))
+          project = app.parent
+
+          code = app.read_text(encoding="utf-8", errors="ignore")
+          required = ["notifications", "due_at", "task_assignments"]
+          missing = [x for x in required if x not in code]
+          if missing:
+              raise SystemExit("ERROR: requested notification/deadline implementation not found in app.py: " + ", ".join(missing))
+
+          py_files = list(project.rglob("*.py"))
+          for f in py_files:
+              if any(part in {".git", "__pycache__", ".venv", "venv"} for part in f.parts):
+                  continue
+              compile(f.read_bytes(), str(f), "exec")
+
+          dbs = list(project.rglob("*.db")) + list(project.rglob("*.sqlite")) + list(project.rglob("*.sqlite3"))
+          db_report = []
+          for db in dbs:
+              con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+              integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
+              tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+              counts = {}
+              for t in tables:
+                  safe = t.replace('"', '""')
+                  try:
+                      counts[t] = con.execute(f'SELECT COUNT(*) FROM "{safe}"').fetchone()[0]
+                  except Exception:
+                      counts[t] = "unreadable"
+              con.close()
+              db_report.append((str(db.relative_to(project)), integrity, counts))
+              if integrity != "ok":
+                  raise SystemExit(f"ERROR: database integrity check failed: {db}")
+
+          if not dbs:
+              raise SystemExit("ERROR: no database backup found inside source ZIP")
+
+          # Remove deployment secrets and generated caches, but retain all database backups and uploads.
+          for p in list(project.rglob("*")):
+              if p.is_dir() and p.name == "__pycache__":
+                  shutil.rmtree(p, ignore_errors=True)
+              elif p.is_file() and (p.name == ".env" or p.suffix == ".pyc"):
+                  p.unlink(missing_ok=True)
+
+          report = [
+              "JOKER PACKAGE VALIDATION",
+              f"Application: {app.relative_to(project)}",
+              f"Python files syntax-checked: {len(py_files)}",
+              "Required features present: notifications, due_at, task_assignments",
+              "Database backups:"
+          ]
+          for name, integrity, counts in db_report:
+              report.append(f"- {name}: integrity={integrity}; tables=" + ", ".join(f"{k}:{v}" for k,v in counts.items()))
+          report += [
+              "",
+              "Security: .env and Python cache files were excluded.",
+              "Data safety: original database backup files were copied unchanged.",
+              "Note: this package contains backup databases; it does not overwrite the live noconfig .data directory automatically."
+          ]
+          (project / "BUILD-REPORT-AR.txt").write_text("\n".join(report), encoding="utf-8")
+
+          out = repo / "JOKER-FULL-UPDATED-READY.zip"
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=8) as z:
+              for p in project.rglob("*"):
+                  if p.is_file():
+                      z.write(p, p.relative_to(project.parent))
+          print("\n".join(report))
+          print(f"PACKAGE={out}")
+          PY
+
+      - name: Upload ready ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: JOKER-FULL-UPDATED-READY
+          path: JOKER-FULL-UPDATED-READY.zip
+          if-no-files-found: error
+          retention-days: 14
