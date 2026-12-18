@@ -1003,7 +1003,11 @@ def teacher_tasks():
     rows = d.execute("""SELECT ta.*,u.name,u.code,u.grade,
         CASE WHEN ta.item_type='exam' THEN e.title ELSE c.title END AS title,
         CASE WHEN ta.item_type='exam' THEN EXISTS(SELECT 1 FROM attempts a WHERE a.exam_id=ta.item_id AND a.user_id=ta.user_id)
-             ELSE EXISTS(SELECT 1 FROM views v WHERE v.content_id=ta.item_id AND v.user_id=ta.user_id) END AS completed
+             ELSE EXISTS(SELECT 1 FROM views v WHERE v.content_id=ta.item_id AND v.user_id=ta.user_id) END AS completed,
+        CASE WHEN ta.item_type='exam' AND ta.due_at IS NOT NULL
+             AND EXISTS(SELECT 1 FROM attempts az WHERE az.exam_id=ta.item_id AND az.user_id=ta.user_id
+                        AND az.score=0 AND az.submitted_at=ta.due_at)
+             THEN 1 ELSE 0 END AS expired_zero
         FROM task_assignments ta JOIN users u ON u.id=ta.user_id
         LEFT JOIN exams e ON ta.item_type='exam' AND e.id=ta.item_id
         LEFT JOIN content c ON ta.item_type='content' AND c.id=ta.item_id
