@@ -108,6 +108,17 @@ def init_db():
           created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_task_assignments_user ON task_assignments(user_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS notifications(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id),
+          task_id INTEGER,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          link TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          read_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, id DESC);
         """)
         task_cols = {row[1] for row in d.execute("PRAGMA table_info(task_assignments)")}
         if "due_at" not in task_cols:
