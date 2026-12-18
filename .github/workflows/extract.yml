@@ -1,0 +1,36 @@
+name: Extract JOKER Project
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project files safely
+        run: |
+          mkdir -p extracted_project
+          unzip -o JOKER-Complete-Updated-Tasks.zip -d extracted_project \
+            -x "*.db" "*.sqlite" "*.sqlite3" ".env" "*/.env" \
+               ".data/*" "*/.data/*" "*/secret_key"
+          echo "Extracted source files:"
+          find extracted_project -maxdepth 4 -type f | sort
+
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add extracted_project
+          if git diff --cached --quiet; then
+            echo "No new files to commit."
+          else
+            git commit -m "Extract JOKER project source files"
+            git push
+          fi
