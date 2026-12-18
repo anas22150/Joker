@@ -396,6 +396,38 @@ def change_password():
     """)
 
 
+@app.route("/api/notifications/poll")
+@login_required
+def poll_notifications():
+    if session.get("role") != "student":
+        return {"notifications": [], "unread": 0}
+    after_id = max(0, request.args.get("after", 0, type=int))
+    d = db()
+    rows = d.execute(
+        "SELECT id,title,body,link,created_at FROM notifications WHERE user_id=? AND id>? ORDER BY id ASC LIMIT 25",
+        (session["user_id"], after_id)
+    ).fetchall()
+    unread = d.execute(
+        "SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL",
+        (session["user_id"],)
+    ).fetchone()[0]
+    return {"notifications": [dict(row) for row in rows], "unread": int(unread or 0)}
+
+
+@app.route("/notifications/<int:notification_id>/read", methods=["POST"])
+@login_required
+def mark_notification_read(notification_id):
+    if session.get("role") != "student":
+        abort(403)
+    d = db()
+    d.execute(
+        "UPDATE notifications SET read_at=? WHERE id=? AND user_id=? AND read_at IS NULL",
+        (datetime.now().isoformat(), notification_id, session["user_id"])
+    )
+    d.commit()
+    return redirect(url_for("dashboard"))
+
+
 @app.route("/dashboard")
 @login_required
 def dashboard():
@@ -416,6 +448,7 @@ def dashboard():
         return render_template("teacher_dashboard.html",students=students,contents=contents,exams=exams,recent=recent,pending_tasks=pending_tasks)
     content=d.execute("SELECT * FROM content WHERE grade=? ORDER BY created_at DESC",(session["grade"],)).fetchall()
     exams=d.execute("SELECT * FROM exams WHERE grade=? AND published=1 ORDER BY created_at DESC",(session["grade"],)).fetchall()
+    notifications=d.execute("SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 30",(session["user_id"],)).fetchall()
     results=d.execute("""SELECT attempts.*,exams.title FROM attempts JOIN exams ON exams.id=attempts.exam_id
                          WHERE user_id=? ORDER BY submitted_at DESC""",(session["user_id"],)).fetchall()
     tasks=d.execute("""SELECT ta.*, CASE WHEN ta.item_type='exam' THEN e.title ELSE c.title END AS title
@@ -426,7 +459,7 @@ def dashboard():
         ((ta.item_type='exam' AND e.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.exam_id=ta.item_id AND a.user_id=ta.user_id))
          OR (ta.item_type='content' AND c.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM views v WHERE v.content_id=ta.item_id AND v.user_id=ta.user_id)))
         ORDER BY ta.created_at DESC""",(session["user_id"],)).fetchall()
-    return render_template("student_dashboard.html",content=content,exams=exams,results=results,tasks=tasks)
+    return render_template("student_dashboard.html",content=content,exams=exams,results=results,tasks=tasks,notifications=notifications)
 
 @app.route("/teacher/content",methods=["GET","POST"])
 @teacher_required
