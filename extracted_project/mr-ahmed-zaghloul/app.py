@@ -1,5 +1,6 @@
 import os, sqlite3, secrets, string, json, shutil, hmac
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from functools import wraps
 from flask import Flask, render_template, render_template_string, request, redirect, url_for, session, flash, abort, g
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -174,7 +175,7 @@ def init_db():
 
 def apply_expired_exam_tasks(d):
     """Record one zero-score attempt for every expired exam assignment not submitted."""
-    now = datetime.now()
+    now = datetime.now(ZoneInfo('Africa/Cairo')).replace(tzinfo=None)
     expired = d.execute(
         """SELECT ta.user_id, ta.item_id, ta.due_at
            FROM task_assignments ta
@@ -904,7 +905,7 @@ def teacher_tasks():
             except (TypeError, ValueError):
                 flash("حدد موعدًا نهائيًا صحيحًا للامتحان.", "danger")
                 return redirect(url_for("teacher_tasks"))
-            if datetime.fromisoformat(due_at) <= datetime.now():
+            if datetime.fromisoformat(due_at) <= datetime.now(ZoneInfo('Africa/Cairo')).replace(tzinfo=None):
                 flash("يجب أن يكون الموعد النهائي في المستقبل.", "danger")
                 return redirect(url_for("teacher_tasks"))
         if item_type == "exam":
@@ -945,7 +946,7 @@ def teacher_tasks():
         LEFT JOIN exams e ON ta.item_type='exam' AND e.id=ta.item_id
         LEFT JOIN content c ON ta.item_type='content' AND c.id=ta.item_id
         ORDER BY ta.created_at DESC LIMIT 250""").fetchall()
-    return render_template("teacher_tasks.html", content_rows=content_rows, exam_rows=exam_rows, rows=rows, now_iso=datetime.now().isoformat(timespec="minutes"))
+    return render_template("teacher_tasks.html", content_rows=content_rows, exam_rows=exam_rows, rows=rows, now_iso=datetime.now(ZoneInfo("Africa/Cairo")).replace(tzinfo=None).isoformat(timespec="minutes"))
 
 
 @app.route("/teacher/results")
