@@ -20,64 +20,87 @@ jobs:
         shell: bash
         run: |
           python - <<'PY'
-          import os, zipfile, shutil, pathlib, sqlite3, compileall, sys
+          import pathlib, shutil, zipfile, sqlite3
 
           repo = pathlib.Path.cwd()
           source_zip = repo / "JOKER-Complete-Updated-Tasks.zip"
-          if not source_zip.exists():
-              raise SystemExit("ERROR: source ZIP not found")
+          canonical = repo / "extracted_project" / "mr-ahmed-zaghloul"
+          if not source_zip.is_file():
+              raise SystemExit("ERROR: original ZIP is missing")
+          if not (canonical / "app.py").is_file():
+              raise SystemExit("ERROR: latest merged Flask source is missing")
 
           work = repo / "_joker_build"
           if work.exists():
               shutil.rmtree(work)
           work.mkdir()
-
           with zipfile.ZipFile(source_zip) as z:
               bad = z.testzip()
               if bad:
-                  raise SystemExit(f"ERROR: damaged ZIP member: {bad}")
+                  raise SystemExit("ERROR: damaged source ZIP member: " + bad)
               z.extractall(work)
 
-          apps = list(work.rglob("app.py"))
-          if not apps:
-              raise SystemExit("ERROR: app.py not found inside source ZIP")
-          app = max(apps, key=lambda p: len(p.read_text(encoding="utf-8", errors="ignore")))
-          project = app.parent
+          old_apps = list(work.rglob("app.py"))
+          if not old_apps:
+              raise SystemExit("ERROR: app.py missing from original ZIP")
+          old_project = old_apps[0].parent
 
+          output_root = repo / "_joker_ready"
+          if output_root.exists():
+              shutil.rmtree(output_root)
+          project = output_root / "mr-ahmed-zaghloul"
+          shutil.copytree(canonical, project)
+
+          # Keep the existing backup databases from the uploaded archive unchanged.
+          db_files = []
+          for f in work.rglob("*"):
+              if f.is_file() and f.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
+                  db_files.append(f)
+          if not db_files:
+              raise SystemExit("ERROR: no database backups found inside original ZIP")
+          backup_dir = project / "DATABASE_BACKUP"
+          backup_dir.mkdir(parents=True, exist_ok=True)
+          for db in db_files:
+              target = backup_dir / db.name
+              if not target.exists():
+                  shutil.copy2(db, target)
+
+          # Preserve any existing uploaded media files that are not part of source code.
+          for folder_name in ("uploads",):
+              for src in work.rglob(folder_name):
+                  if src.is_dir():
+                      dst = project / folder_name
+                      if not dst.exists():
+                          shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".env"))
+
+          app = project / "app.py"
           code = app.read_text(encoding="utf-8", errors="ignore")
-          required = ["notifications", "due_at", "task_assignments"]
-          missing = [x for x in required if x not in code]
+          required = ["notifications", "due_at", "task_assignments", "apply_expired_exam_tasks"]
+          missing = [item for item in required if item not in code]
           if missing:
-              raise SystemExit("ERROR: requested notification/deadline implementation not found in app.py: " + ", ".join(missing))
+              raise SystemExit("ERROR: latest app.py is missing required implementation: " + ", ".join(missing))
 
-          py_files = list(project.rglob("*.py"))
+          py_files = [p for p in project.rglob("*.py") if "__pycache__" not in p.parts]
           for f in py_files:
-              if any(part in {".git", "__pycache__", ".venv", "venv"} for part in f.parts):
-                  continue
               compile(f.read_bytes(), str(f), "exec")
 
-          dbs = list(project.rglob("*.db")) + list(project.rglob("*.sqlite")) + list(project.rglob("*.sqlite3"))
           db_report = []
-          for db in dbs:
+          for db in sorted(backup_dir.glob("*")):
+              if db.suffix.lower() not in {".db", ".sqlite", ".sqlite3"}:
+                  continue
               con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
               integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
-              tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+              tables = [row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
               counts = {}
-              for t in tables:
-                  safe = t.replace('"', '""')
-                  try:
-                      counts[t] = con.execute(f'SELECT COUNT(*) FROM "{safe}"').fetchone()[0]
-                  except Exception:
-                      counts[t] = "unreadable"
+              for table in tables:
+                  safe = table.replace('"', '""')
+                  counts[table] = con.execute(f'SELECT COUNT(*) FROM "{safe}"').fetchone()[0]
               con.close()
-              db_report.append((str(db.relative_to(project)), integrity, counts))
               if integrity != "ok":
-                  raise SystemExit(f"ERROR: database integrity check failed: {db}")
+                  raise SystemExit(f"ERROR: database integrity failed for {db.name}: {integrity}")
+              db_report.append((db.name, integrity, counts))
 
-          if not dbs:
-              raise SystemExit("ERROR: no database backup found inside source ZIP")
-
-          # Remove deployment secrets and generated caches, but retain all database backups and uploads.
+          # Remove secrets and generated cache only; do not alter database backups.
           for p in list(project.rglob("*")):
               if p.is_dir() and p.name == "__pycache__":
                   shutil.rmtree(p, ignore_errors=True)
@@ -85,19 +108,20 @@ jobs:
                   p.unlink(missing_ok=True)
 
           report = [
-              "JOKER PACKAGE VALIDATION",
-              f"Application: {app.relative_to(project)}",
-              f"Python files syntax-checked: {len(py_files)}",
-              "Required features present: notifications, due_at, task_assignments",
+              "JOKER - PACKAGE VALIDATION",
+              "Source: latest merged extracted_project/mr-ahmed-zaghloul",
+              f"Python syntax checks passed: {len(py_files)} files",
+              "Notifications and exam deadlines: present",
+              "Expired exam handling: present",
               "Database backups:"
           ]
           for name, integrity, counts in db_report:
-              report.append(f"- {name}: integrity={integrity}; tables=" + ", ".join(f"{k}:{v}" for k,v in counts.items()))
+              report.append(f"- {name}: integrity={integrity}; " + ", ".join(f"{k}={v}" for k,v in counts.items()))
           report += [
               "",
-              "Security: .env and Python cache files were excluded.",
-              "Data safety: original database backup files were copied unchanged.",
-              "Note: this package contains backup databases; it does not overwrite the live noconfig .data directory automatically."
+              "The original backup database files were copied unchanged.",
+              "Deployment secrets (.env) and Python cache files were excluded.",
+              "This ZIP does not overwrite the live noconfig /app/.data database automatically."
           ]
           (project / "BUILD-REPORT-AR.txt").write_text("\n".join(report), encoding="utf-8")
 
@@ -105,9 +129,13 @@ jobs:
           with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=8) as z:
               for p in project.rglob("*"):
                   if p.is_file():
-                      z.write(p, p.relative_to(project.parent))
+                      z.write(p, p.relative_to(output_root))
+          with zipfile.ZipFile(out) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit("ERROR: final ZIP failed verification: " + bad)
           print("\n".join(report))
-          print(f"PACKAGE={out}")
+          print(f"FINAL_ZIP={out}")
           PY
 
       - name: Upload ready ZIP
