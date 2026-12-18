@@ -264,7 +264,20 @@ def protect_post_requests():
 def inject_globals():
     if "_csrf_token" not in session:
         session["_csrf_token"] = secrets.token_urlsafe(32)
-    return {"brand":"M.R Ahmed Zaghloul (JOKER)","kinds":KINDS,"grades":GRADES,"csrf_token":session["_csrf_token"]}
+    unread_notifications = 0
+    latest_notification_id = 0
+    if session.get("user_id") and session.get("role") == "student":
+        unread_notifications = db().execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL",
+            (session["user_id"],)
+        ).fetchone()[0]
+        latest_notification_id = db().execute(
+            "SELECT COALESCE(MAX(id),0) FROM notifications WHERE user_id=?",
+            (session["user_id"],)
+        ).fetchone()[0]
+    return {"brand":"M.R Ahmed Zaghloul (JOKER)","kinds":KINDS,"grades":GRADES,
+            "csrf_token":session["_csrf_token"],"unread_notifications":unread_notifications,
+            "latest_notification_id":latest_notification_id}
 
 @app.route("/")
 def index():
