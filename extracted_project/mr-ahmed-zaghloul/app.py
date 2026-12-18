@@ -1,5 +1,6 @@
 import os, sqlite3, secrets, string, json, shutil, hmac
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from functools import wraps
 from flask import Flask, render_template, render_template_string, request, redirect, url_for, session, flash, abort, g
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -107,7 +108,22 @@ def init_db():
           created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_task_assignments_user ON task_assignments(user_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS notifications(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id),
+          task_id INTEGER,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          link TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          read_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, id DESC);
         """)
+        task_cols = {row[1] for row in d.execute("PRAGMA table_info(task_assignments)")}
+        if "due_at" not in task_cols:
+            d.execute("ALTER TABLE task_assignments ADD COLUMN due_at TEXT")
+        d.commit()
         # Safe, one-time admin password migration. The password is stored as a hash,
         # and the migration marker prevents future restarts from resetting it again.
         columns = {row[1] for row in d.execute("PRAGMA table_info(users)").fetchall()}
@@ -168,6 +184,41 @@ def init_db():
             d.execute("INSERT INTO app_settings(key,value) VALUES('admin_password_reset_v1','done')")
         d.commit()
 
+def apply_expired_exam_tasks(d):
+    """Record one zero-score attempt for every expired exam assignment not submitted."""
+    now = datetime.now(ZoneInfo('Africa/Cairo')).replace(tzinfo=None)
+    expired = d.execute(
+        """SELECT ta.user_id, ta.item_id, ta.due_at
+           FROM task_assignments ta
+           WHERE ta.item_type='exam' AND ta.due_at IS NOT NULL AND ta.due_at<=?
+             AND NOT EXISTS (
+               SELECT 1 FROM attempts a
+               WHERE a.exam_id=ta.item_id AND a.user_id=ta.user_id
+             )""",
+        (now.isoformat(timespec="seconds"),)
+    ).fetchall()
+    created = 0
+    for task in expired:
+        total = d.execute(
+            "SELECT COALESCE(SUM(points),0) FROM questions WHERE exam_id=?",
+            (task["item_id"],)
+        ).fetchone()[0]
+        # A second check protects against duplicate task rows for the same exam/student.
+        exists = d.execute(
+            "SELECT 1 FROM attempts WHERE exam_id=? AND user_id=? LIMIT 1",
+            (task["item_id"], task["user_id"])
+        ).fetchone()
+        if not exists:
+            d.execute(
+                "INSERT INTO attempts(exam_id,user_id,score,total,submitted_at) VALUES(?,?,0,?,?)",
+                (task["item_id"], task["user_id"], total, task["due_at"])
+            )
+            created += 1
+    if created:
+        d.commit()
+    return created
+
+
 def valid_session():
     user_id = session.get("user_id")
     if not user_id:
@@ -213,7 +264,20 @@ def protect_post_requests():
 def inject_globals():
     if "_csrf_token" not in session:
         session["_csrf_token"] = secrets.token_urlsafe(32)
-    return {"brand":"M.R Ahmed Zaghloul (JOKER)","kinds":KINDS,"grades":GRADES,"csrf_token":session["_csrf_token"]}
+    unread_notifications = 0
+    latest_notification_id = 0
+    if session.get("user_id") and session.get("role") == "student":
+        unread_notifications = db().execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL",
+            (session["user_id"],)
+        ).fetchone()[0]
+        latest_notification_id = db().execute(
+            "SELECT COALESCE(MAX(id),0) FROM notifications WHERE user_id=?",
+            (session["user_id"],)
+        ).fetchone()[0]
+    return {"brand":"M.R Ahmed Zaghloul (JOKER)","kinds":KINDS,"grades":GRADES,
+            "csrf_token":session["_csrf_token"],"unread_notifications":unread_notifications,
+            "latest_notification_id":latest_notification_id}
 
 @app.route("/")
 def index():
@@ -345,10 +409,43 @@ def change_password():
     """)
 
 
+@app.route("/api/notifications/poll")
+@login_required
+def poll_notifications():
+    if session.get("role") != "student":
+        return {"notifications": [], "unread": 0}
+    after_id = max(0, request.args.get("after", 0, type=int))
+    d = db()
+    rows = d.execute(
+        "SELECT id,title,body,link,created_at FROM notifications WHERE user_id=? AND id>? ORDER BY id ASC LIMIT 25",
+        (session["user_id"], after_id)
+    ).fetchall()
+    unread = d.execute(
+        "SELECT COUNT(*) FROM notifications WHERE user_id=? AND read_at IS NULL",
+        (session["user_id"],)
+    ).fetchone()[0]
+    return {"notifications": [dict(row) for row in rows], "unread": int(unread or 0)}
+
+
+@app.route("/notifications/<int:notification_id>/read", methods=["POST"])
+@login_required
+def mark_notification_read(notification_id):
+    if session.get("role") != "student":
+        abort(403)
+    d = db()
+    d.execute(
+        "UPDATE notifications SET read_at=? WHERE id=? AND user_id=? AND read_at IS NULL",
+        (datetime.now().isoformat(), notification_id, session["user_id"])
+    )
+    d.commit()
+    return redirect(url_for("dashboard"))
+
+
 @app.route("/dashboard")
 @login_required
 def dashboard():
     d=db()
+    apply_expired_exam_tasks(d)
     if session["role"]=="teacher":
         students=d.execute("SELECT COUNT(*) n FROM users WHERE role='student'").fetchone()["n"]
         contents=d.execute("SELECT COUNT(*) n FROM content").fetchone()["n"]
@@ -364,6 +461,7 @@ def dashboard():
         return render_template("teacher_dashboard.html",students=students,contents=contents,exams=exams,recent=recent,pending_tasks=pending_tasks)
     content=d.execute("SELECT * FROM content WHERE grade=? ORDER BY created_at DESC",(session["grade"],)).fetchall()
     exams=d.execute("SELECT * FROM exams WHERE grade=? AND published=1 ORDER BY created_at DESC",(session["grade"],)).fetchall()
+    notifications=d.execute("SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 30",(session["user_id"],)).fetchall()
     results=d.execute("""SELECT attempts.*,exams.title FROM attempts JOIN exams ON exams.id=attempts.exam_id
                          WHERE user_id=? ORDER BY submitted_at DESC""",(session["user_id"],)).fetchall()
     tasks=d.execute("""SELECT ta.*, CASE WHEN ta.item_type='exam' THEN e.title ELSE c.title END AS title
@@ -374,7 +472,7 @@ def dashboard():
         ((ta.item_type='exam' AND e.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.exam_id=ta.item_id AND a.user_id=ta.user_id))
          OR (ta.item_type='content' AND c.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM views v WHERE v.content_id=ta.item_id AND v.user_id=ta.user_id)))
         ORDER BY ta.created_at DESC""",(session["user_id"],)).fetchall()
-    return render_template("student_dashboard.html",content=content,exams=exams,results=results,tasks=tasks)
+    return render_template("student_dashboard.html",content=content,exams=exams,results=results,tasks=tasks,notifications=notifications)
 
 @app.route("/teacher/content",methods=["GET","POST"])
 @teacher_required
@@ -797,6 +895,7 @@ def delete_exam(exam_id):
 @login_required
 def take_exam(exam_id):
     d=db()
+    apply_expired_exam_tasks(d)
     exam=d.execute("SELECT * FROM exams WHERE id=?",(exam_id,)).fetchone()
     if not exam or (session["role"]!="teacher" and (exam["grade"]!=session["grade"] or not exam["published"])): abort(404)
     if session["role"]=="teacher": abort(403)
@@ -855,6 +954,17 @@ def teacher_tasks():
         except (TypeError, ValueError):
             item_id = 0
         message = request.form.get("message", "").strip()
+        due_at = None
+        if item_type == "exam":
+            raw_due = request.form.get("due_at", "").strip()
+            try:
+                due_at = datetime.fromisoformat(raw_due).replace(second=0, microsecond=0).isoformat(timespec="seconds")
+            except (TypeError, ValueError):
+                flash("حدد موعدًا نهائيًا صحيحًا للامتحان.", "danger")
+                return redirect(url_for("teacher_tasks"))
+            if datetime.fromisoformat(due_at) <= datetime.now(ZoneInfo('Africa/Cairo')).replace(tzinfo=None):
+                flash("يجب أن يكون الموعد النهائي في المستقبل.", "danger")
+                return redirect(url_for("teacher_tasks"))
         if item_type == "exam":
             item = d.execute("SELECT id,title,grade FROM exams WHERE id=?", (item_id,)).fetchone()
         elif item_type == "content":
@@ -875,8 +985,13 @@ def teacher_tasks():
                 else:
                     done = d.execute("SELECT 1 FROM views WHERE content_id=? AND user_id=? LIMIT 1", (item_id, student["id"])).fetchone()
                 if not done:
-                    d.execute("INSERT INTO task_assignments(user_id,item_type,item_id,message,created_at) VALUES(?,?,?,?,?)",
-                              (student["id"], item_type, item_id, message, now))
+                    task_cur = d.execute("INSERT INTO task_assignments(user_id,item_type,item_id,message,created_at,due_at) VALUES(?,?,?,?,?,?)",
+                              (student["id"], item_type, item_id, message, now, due_at))
+                    task_link = f"/exam/{item_id}" if item_type == "exam" else f"/content/{item_id}"
+                    d.execute(
+                        "INSERT INTO notifications(user_id,task_id,title,body,link,created_at) VALUES(?,?,?,?,?,?)",
+                        (student["id"], task_cur.lastrowid, "تكليف جديد: " + item["title"], message, task_link, now)
+                    )
                     added += 1
             d.commit()
             flash(f"تم إرسال التكليف إلى {added} طالب لم يُكملوا المطلوب من صف {item['grade']}.", "success" if added else "info")
@@ -884,21 +999,28 @@ def teacher_tasks():
 
     content_rows = d.execute("SELECT id,title,grade FROM content ORDER BY created_at DESC").fetchall()
     exam_rows = d.execute("SELECT id,title,grade FROM exams ORDER BY created_at DESC").fetchall()
+    apply_expired_exam_tasks(d)
     rows = d.execute("""SELECT ta.*,u.name,u.code,u.grade,
         CASE WHEN ta.item_type='exam' THEN e.title ELSE c.title END AS title,
         CASE WHEN ta.item_type='exam' THEN EXISTS(SELECT 1 FROM attempts a WHERE a.exam_id=ta.item_id AND a.user_id=ta.user_id)
-             ELSE EXISTS(SELECT 1 FROM views v WHERE v.content_id=ta.item_id AND v.user_id=ta.user_id) END AS completed
+             ELSE EXISTS(SELECT 1 FROM views v WHERE v.content_id=ta.item_id AND v.user_id=ta.user_id) END AS completed,
+        CASE WHEN ta.item_type='exam' AND ta.due_at IS NOT NULL
+             AND EXISTS(SELECT 1 FROM attempts az WHERE az.exam_id=ta.item_id AND az.user_id=ta.user_id
+                        AND az.score=0 AND az.submitted_at=ta.due_at)
+             THEN 1 ELSE 0 END AS expired_zero
         FROM task_assignments ta JOIN users u ON u.id=ta.user_id
         LEFT JOIN exams e ON ta.item_type='exam' AND e.id=ta.item_id
         LEFT JOIN content c ON ta.item_type='content' AND c.id=ta.item_id
         ORDER BY ta.created_at DESC LIMIT 250""").fetchall()
-    return render_template("teacher_tasks.html", content_rows=content_rows, exam_rows=exam_rows, rows=rows)
+    return render_template("teacher_tasks.html", content_rows=content_rows, exam_rows=exam_rows, rows=rows, now_iso=datetime.now(ZoneInfo("Africa/Cairo")).replace(tzinfo=None).isoformat(timespec="minutes"))
 
 
 @app.route("/teacher/results")
 @teacher_required
 def results():
-    rows=db().execute("""
+    d = db()
+    apply_expired_exam_tasks(d)
+    rows=d.execute("""
         SELECT attempts.*,users.name,users.code,users.grade,exams.title
         FROM attempts
         JOIN users ON users.id=attempts.user_id

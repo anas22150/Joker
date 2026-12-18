@@ -9,19 +9,20 @@
       <label>نوع التكليف<select name="item_type" id="item_type" required onchange="switchItems()"><option value="exam">امتحان</option><option value="content">محتوى / درس</option></select></label>
       <label>الامتحان<select name="exam_item" id="exam_item" disabled><option value="">اختر الامتحان</option>{% for x in exam_rows %}<option value="{{ x.id }}">{{ x.title }} — {{ x.grade }}</option>{% endfor %}</select></label>
       <label>المحتوى<select name="content_item" id="content_item" disabled><option value="">اختر المحتوى</option>{% for x in content_rows %}<option value="{{ x.id }}">{{ x.title }} — {{ x.grade }}</option>{% endfor %}</select></label>
-      <label class="wide">نص التنبيه (اختياري)<input name="message" maxlength="300" placeholder="مثال: يجب حضور هذا الامتحان قبل نهاية الأسبوع"></label>
+      <label id="deadline-wrap" class="wide">آخر موعد لأداء الامتحان (إلزامي للامتحان)<input type="datetime-local" name="due_at" id="due_at"></label>
+      <label class="wide">نص التنبيه (اختياري)<input name="message" maxlength="300" placeholder="مثال: يجب تسليم الامتحان قبل الموعد المحدد"></label>
     </div>
     <input type="hidden" name="item_id" id="item_id">
     <button class="btn" type="submit">إرسال للطلاب غير المكتملين</button>
   </form>
 </section>
 <h2>سجل التكليفات وحالة الطلاب</h2>
-<div class="tablewrap"><table><tr><th>الطالب</th><th>الكود</th><th>الصف</th><th>المطلوب</th><th>التكليف</th><th>الحالة</th><th>تاريخ الإرسال</th></tr>
-{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.code }}</td><td>{{ r.grade }}</td><td>{{ r.title or 'تم حذف العنصر' }}</td><td>{{ 'امتحان' if r.item_type=='exam' else 'محتوى' }}</td><td><span class="tag">{{ 'مكتمل' if r.completed else 'لم يكتمل' }}</span></td><td>{{ r.created_at[:16] }}</td></tr>{% else %}<tr><td colspan="7">لم يتم إرسال تكليفات حتى الآن.</td></tr>{% endfor %}
+<div class="tablewrap"><table><tr><th>الطالب</th><th>الكود</th><th>الصف</th><th>المطلوب</th><th>التكليف</th><th>الحالة</th><th>آخر موعد</th><th>تاريخ الإرسال</th></tr>
+{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.code }}</td><td>{{ r.grade }}</td><td>{{ r.title or 'تم حذف العنصر' }}</td><td>{{ 'امتحان' if r.item_type=='exam' else 'محتوى' }}</td><td><span class="tag">{{ 'انتهت المهلة - صفر' if r.expired_zero else ('مكتمل' if r.completed else 'لم يكتمل') }}</span></td><td>{{ r.due_at[:16] if r.due_at else '—' }}</td><td>{{ r.created_at[:16] }}</td></tr>{% else %}<tr><td colspan="8">لم يتم إرسال تكليفات حتى الآن.</td></tr>{% endfor %}
 </table></div>
 <script>
-function switchItems(){const t=document.getElementById('item_type').value;document.getElementById('exam_item').disabled=t!=='exam';document.getElementById('content_item').disabled=t!=='content';}
-function prepareTask(){const t=document.getElementById('item_type').value;const chosen=document.getElementById(t==='exam'?'exam_item':'content_item').value;if(!chosen){alert('اختر الامتحان أو المحتوى أولاً');return false;}document.getElementById('item_id').value=chosen;return true;}
+function switchItems(){const t=document.getElementById('item_type').value;document.getElementById('exam_item').disabled=t!=='exam';document.getElementById('content_item').disabled=t!=='content';const deadline=document.getElementById('due_at');deadline.required=t==='exam';document.getElementById('deadline-wrap').style.display=t==='exam'?'block':'none';}
+function prepareTask(){const t=document.getElementById('item_type').value;const chosen=document.getElementById(t==='exam'?'exam_item':'content_item').value;if(!chosen){alert('اختر الامتحان أو المحتوى أولاً');return false;}if(t==='exam'&&!document.getElementById('due_at').value){alert('حدد آخر موعد لأداء الامتحان');return false;}document.getElementById('item_id').value=chosen;return true;}
 switchItems();
 </script>
 {% endblock %}
