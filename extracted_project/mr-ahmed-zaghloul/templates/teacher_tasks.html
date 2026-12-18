@@ -18,7 +18,7 @@
 </section>
 <h2>سجل التكليفات وحالة الطلاب</h2>
 <div class="tablewrap"><table><tr><th>الطالب</th><th>الكود</th><th>الصف</th><th>المطلوب</th><th>التكليف</th><th>الحالة</th><th>آخر موعد</th><th>تاريخ الإرسال</th></tr>
-{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.code }}</td><td>{{ r.grade }}</td><td>{{ r.title or 'تم حذف العنصر' }}</td><td>{{ 'امتحان' if r.item_type=='exam' else 'محتوى' }}</td><td><span class="tag">{{ 'مكتمل' if r.completed else ('انتهت المهلة - صفر' if r.item_type=='exam' and r.due_at and r.due_at <= now_iso else 'لم يكتمل') }}</span></td><td>{{ r.due_at[:16] if r.due_at else '—' }}</td><td>{{ r.created_at[:16] }}</td></tr>{% else %}<tr><td colspan="8">لم يتم إرسال تكليفات حتى الآن.</td></tr>{% endfor %}
+{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.code }}</td><td>{{ r.grade }}</td><td>{{ r.title or 'تم حذف العنصر' }}</td><td>{{ 'امتحان' if r.item_type=='exam' else 'محتوى' }}</td><td><span class="tag">{{ 'انتهت المهلة - صفر' if r.expired_zero else ('مكتمل' if r.completed else 'لم يكتمل') }}</span></td><td>{{ r.due_at[:16] if r.due_at else '—' }}</td><td>{{ r.created_at[:16] }}</td></tr>{% else %}<tr><td colspan="8">لم يتم إرسال تكليفات حتى الآن.</td></tr>{% endfor %}
 </table></div>
 <script>
 function switchItems(){const t=document.getElementById('item_type').value;document.getElementById('exam_item').disabled=t!=='exam';document.getElementById('content_item').disabled=t!=='content';const deadline=document.getElementById('due_at');deadline.required=t==='exam';document.getElementById('deadline-wrap').style.display=t==='exam'?'block':'none';}
