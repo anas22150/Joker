@@ -939,8 +939,13 @@ def teacher_tasks():
                 else:
                     done = d.execute("SELECT 1 FROM views WHERE content_id=? AND user_id=? LIMIT 1", (item_id, student["id"])).fetchone()
                 if not done:
-                    d.execute("INSERT INTO task_assignments(user_id,item_type,item_id,message,created_at,due_at) VALUES(?,?,?,?,?,?)",
+                    task_cur = d.execute("INSERT INTO task_assignments(user_id,item_type,item_id,message,created_at,due_at) VALUES(?,?,?,?,?,?)",
                               (student["id"], item_type, item_id, message, now, due_at))
+                    task_link = f"/exam/{item_id}" if item_type == "exam" else f"/content/{item_id}"
+                    d.execute(
+                        "INSERT INTO notifications(user_id,task_id,title,body,link,created_at) VALUES(?,?,?,?,?,?)",
+                        (student["id"], task_cur.lastrowid, "تكليف جديد: " + item["title"], message, task_link, now)
+                    )
                     added += 1
             d.commit()
             flash(f"تم إرسال التكليف إلى {added} طالب لم يُكملوا المطلوب من صف {item['grade']}.", "success" if added else "info")
