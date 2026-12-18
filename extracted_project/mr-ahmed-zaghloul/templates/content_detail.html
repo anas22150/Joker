@@ -1,8 +1,0 @@
-{% extends "base.html" %}{% block content %}<a class="textlink" href="{{ url_for('dashboard') }}">← العودة</a><span class="eyebrow">{{ kinds.get(item.kind,item.kind) }}</span><h1>{{ item.title }}</h1><p>{{ item.description }}</p>
-{% if item.filename and item.filename.lower().endswith(('.mp4','.webm')) %}<div class="player"><video controls playsinline id="lessonVideo" src="{{ url_for('uploaded_file',filename=item.filename) }}"></video></div><script>
-const v=document.getElementById('lessonVideo'); let last=0;
-setInterval(()=>{if(!v.paused&&!v.ended){fetch('/api/watch/{{ item.id }}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seconds:10})})}},10000);
-</script>
-{% elif item.filename %}<a class="btn" href="{{ url_for('uploaded_file',filename=item.filename) }}" target="_blank">فتح / مشاهدة الملف</a>
-{% elif item.url %}<div class="embed"><iframe src="{{ item.url }}" allowfullscreen></iframe></div><p><a href="{{ item.url }}" target="_blank" rel="noopener">فتح المحتوى في نافذة جديدة</a></p>{% endif %}
-<p class="muted">تم تسجيل دخولك باسم {{ session.name }} · كود {{ session.code }}</p>{% endblock %}
