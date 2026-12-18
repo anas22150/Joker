@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% block content %}
+<span class="eyebrow">EXAM BUILDER</span>
+<h1>إنشاء امتحان إلكتروني</h1>
+
+<div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
+    <button type="button" class="btn" id="manualModeBtn" onclick="showExamMode('manual')">✍️ الكتابة اليدوية</button>
+    <button type="button" class="btn ghost" id="importModeBtn" onclick="showExamMode('import')">📥 استيراد الأسئلة</button>
+</div>
+
+<form class="panel" method="post" id="examForm"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+    <div class="formgrid">
+        <label>اسم الامتحان
+            <input name="title" required>
+        </label>
+
+        <label>الصف
+            <select name="grade" required>
+                {% for g in grades %}
+                <option value="{{ g }}">{{ g }}</option>
+                {% endfor %}
+            </select>
+        </label>
+
+        <label>المدة بالدقائق
+            <input type="number" name="duration" value="30" min="1" max="240" required>
+        </label>
+
+        <label>وصف الامتحان
+            <input name="description">
+        </label>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:20px 0">
+        <h2 style="margin:0">أسئلة الامتحان</h2>
+        <strong id="questionCount">عدد الأسئلة: 0 / 100</strong>
+    </div>
+
+    <div id="questions"></div>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">
+        <button type="button" class="btn ghost" id="addQuestionBtn" onclick="addQuestion()">
+            ＋ إضافة سؤال
+        </button>
+        <button type="submit" class="btn">حفظ ونشر الامتحان</button>
+    </div>
+</form>
+
+<form class="panel" method="post" enctype="multipart/form-data" id="importForm" style="display:none;margin-top:16px"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="import_json" value="1">
+    <h2>استيراد امتحان من ملف JSON</h2>
+    <p>ارفع ملف JSON متوافقًا، وسيتم إنشاء الامتحان بكل أسئلته واختياراته وإجاباته ودرجاته تلقائيًا.</p>
+    <label>ملف الامتحان (.json)
+        <input type="file" name="questions_json" accept=".json,application/json" required>
+    </label>
+    <p class="muted" style="margin-top:10px">يجب أن يحتوي الملف على اسم الامتحان والصف والمدة وقائمة الأسئلة. الحد الأقصى 100 سؤال وحجم الملف 2 ميجابايت.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+        <button type="submit" class="btn">استيراد ونشر الامتحان</button>
+        <a class="btn ghost" href="{{ url_for('static', filename='joker_exam_template.json') }}" download>تحميل نموذج JSON</a>
+    </div>
+</form>
+
+<h2>الامتحانات الحالية</h2>
+<div class="cards">
+    {% for e in exams %}
+    <article class="card">
+        <span class="tag">{{ e.grade }}</span>
+        <h3>{{ e.title }}</h3>
+        <p>{{ e.duration }} دقيقة</p>
+        <p class="muted">عدد الأسئلة: {{ e.questions_count }} · عدد المحاولات: {{ e.attempts_count }}</p>
+        <a class="btn" href="{{ url_for('preview_exam', exam_id=e.id) }}" style="display:block;text-align:center;width:100%;margin:10px 0">
+            👁️ عرض / تعديل
+        </a>
+        <form method="post" action="{{ url_for('delete_exam', exam_id=e.id) }}"
+              onsubmit="return confirm('هل أنت متأكد من حذف هذا الامتحان؟\\nسيتم حذف الأسئلة ومحاولات الطلاب ونتائج هذا الامتحان نهائيًا، ولن تتأثر باقي بيانات المنصة.');"><input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn ghost" style="color:#c62828;border-color:#c62828;width:100%">
+                🗑️ حذف الامتحان
+            </button>
+        </form>
+    </article>
+    {% else %}
+    <p>لا توجد امتحانات حتى الآن.</p>
+    {% endfor %}
+</div>
+
+<script>
+function showExamMode(mode) {
+    const manual = mode === 'manual';
+    document.getElementById('examForm').style.display = manual ? 'block' : 'none';
+    document.getElementById('importForm').style.display = manual ? 'none' : 'block';
+    document.getElementById('manualModeBtn').className = manual ? 'btn' : 'btn ghost';
+    document.getElementById('importModeBtn').className = manual ? 'btn ghost' : 'btn';
+}
+
+let count = 0;
+
+function updateCount() {
+    const total = document.querySelectorAll(".question-item").length;
+    document.getElementById("questionCount").textContent =
+        "عدد الأسئلة: " + total + " / 100";
+
+    document.getElementById("addQuestionBtn").disabled = total >= 100;
+
+    document.querySelectorAll(".question-item").forEach((item, index) => {
+        item.querySelector(".question-number").textContent =
+            "السؤال " + (index + 1);
+    });
+}
+
+function addQuestion() {
+    const container = document.getElementById("questions");
+
+    if (container.querySelectorAll(".question-item").length >= 100) {
+        alert("وصلت إلى الحد الأقصى وهو 100 سؤال.");
+        return;
+    }
+
+    count++;
+
+    const section = document.createElement("section");
+    section.className = "question panel question-item";
+    section.style.marginTop = "16px";
+
+    section.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+            <h3 class="question-number">السؤال ${count}</h3>
+            <button type="button" class="btn ghost delete-question"
+                style="color:#c62828" onclick="removeQuestion(this)">
+                حذف السؤال
+            </button>
+        </div>
+
+        <label>نص السؤال
+            <textarea name="q_body[]" required></textarea>
+        </label>
+
+        <div class="formgrid">
+            <label>الاختيار A
+                <input name="q_a[]" required>
+            </label>
+            <label>الاختيار B
+                <input name="q_b[]" required>
+            </label>
+            <label>الاختيار C
+                <input name="q_c[]" required>
+            </label>
+            <label>الاختيار D
+                <input name="q_d[]" required>
+            </label>
+            <label>الإجابة الصحيحة
+                <select name="q_correct[]" required>
+                    <option value="a">A</option>
+                    <option value="b">B</option>
+                    <option value="c">C</option>
+                    <option value="d">D</option>
+                </select>
+            </label>
+            <label>درجة السؤال
+                <input type="number" name="q_points[]" value="1"
+                    min="1" max="100" required>
+            </label>
+        </div>
+    `;
+
+    container.appendChild(section);
+    updateCount();
+}
+
+function removeQuestion(button) {
+    const items = document.querySelectorAll(".question-item");
+
+    if (items.length <= 1) {
+        alert("يجب أن يحتوي الامتحان على سؤال واحد على الأقل.");
+        return;
+    }
+
+    button.closest(".question-item").remove();
+    updateCount();
+}
+
+document.getElementById("examForm").addEventListener("submit", function(event) {
+    const questions = document.querySelectorAll(".question-item");
+
+    if (questions.length < 1 || questions.length > 100) {
+        event.preventDefault();
+        alert("أضف سؤالًا واحدًا على الأقل، وبحد أقصى 100 سؤال.");
+    }
+});
+
+addQuestion();
+</script>
+{% endblock %}

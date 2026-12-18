@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block content %}
+<span class="eyebrow">JOKER CONTROL CENTER</span><h1>لوحة تحكم المدرس</h1><p>مرحبًا مستر أحمد زغلول — تحكم كامل في المحتوى والطلاب والاختبارات.</p>
+<div class="stats"><div><b>{{ students }}</b><span>طالب مسجل</span></div><div><b>{{ contents }}</b><span>محتوى تعليمي</span></div><div><b>{{ exams }}</b><span>امتحان</span></div></div>
+<div class="adminlinks"><a href="{{ url_for('manage_content') }}">＋ إدارة المحتوى</a><a href="{{ url_for('teacher_tasks') }}">إرسال تكليف إلزامي · {{ pending_tasks }} غير مكتمل</a><a href="{{ url_for('manage_exams') }}">＋ إنشاء امتحان</a><a href="{{ url_for('students') }}">الطلاب</a><a href="{{ url_for('accounts') }}">إدارة الحسابات</a><a href="{{ url_for('self_change_password') }}">تغيير كلمة المرور</a><a href="{{ url_for('results') }}">النتائج</a><a href="{{ url_for('views') }}">مشاهدات الفيديو</a></div>
+<h2>أحدث تسليمات الطلاب</h2><div class="tablewrap"><table><tr><th>الطالب</th><th>الكود</th><th>الامتحان</th><th>الدرجة</th></tr>{% for r in recent %}<tr><td>{{ r.name }}</td><td>{{ r.code }}</td><td>{{ r.title }}</td><td>{{ r.score }}/{{ r.total }}</td></tr>{% else %}<tr><td colspan="4">لا توجد تسليمات حتى الآن.</td></tr>{% endfor %}</table></div>
+{% endblock %}

@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block content %}<section class="auth"><h1>عذرًا</h1><p>{{ message }}</p><a class="btn" href="{{ url_for('dashboard') if session.get('user_id') else url_for('index') }}">العودة</a></section>{% endblock %}
