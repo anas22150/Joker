@@ -19,6 +19,7 @@ with ZipFile(archive, "r") as zin, ZipFile(tmp, "w", ZIP_DEFLATED) as zout:
     favicon_path = static_dir + "favicon.svg"
     manifest_path = static_dir + "site.webmanifest"
     changed = set()
+    html_paths = [n for n in names if n.lower().endswith((".html", ".htm"))]
     for item in zin.infolist():
         data = zin.read(item.filename)
         if item.filename in (favicon_path, manifest_path):
@@ -30,7 +31,7 @@ with ZipFile(archive, "r") as zin, ZipFile(tmp, "w", ZIP_DEFLATED) as zout:
                 '<link rel="manifest" href="/static/site.webmanifest">\n'
                 '<meta name="theme-color" content="#07132f">\n'
             )
-            if 'rel="icon"' not in page and "rel='icon'" not in page:
+            if "favicon.svg" not in page:
                 page, count = re.subn(
                     r"(<head\b[^>]*>)",
                     lambda match: match.group(1) + "\n" + tags,
@@ -54,5 +55,7 @@ with ZipFile(archive, "r") as zin, ZipFile(tmp, "w", ZIP_DEFLATED) as zout:
 os.replace(tmp, archive)
 with ZipFile(archive) as z:
     assert favicon_path in z.namelist() and manifest_path in z.namelist()
-    assert any(n.lower().endswith((".html", ".htm")) and b"favicon.svg" in z.read(n) for n in z.namelist())
-print(f"Branding added. Updated {len(changed)} HTML files; archive size: {archive.stat().st_size} bytes")
+    html_names = [n for n in z.namelist() if n.lower().endswith((".html", ".htm"))]
+    if html_names and not any(b"favicon.svg" in z.read(n) for n in html_names):
+        raise SystemExit("Icon files added, but no HTML template could be patched automatically.")
+print(f"Branding assets added. HTML templates found: {len(html_paths)}; updated: {len(changed)}; archive size: {archive.stat().st_size} bytes")
