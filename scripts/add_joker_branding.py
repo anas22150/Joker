@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
-import json, re, os, tempfile
+import json, re, os
 
 archive = Path("Joker.zip")
 source = Path("branding/joker-logo.svg")
@@ -18,23 +18,26 @@ with ZipFile(archive, "r") as zin, ZipFile(tmp, "w", ZIP_DEFLATED) as zout:
     static_dir = (base + "/" if base else "") + "static/"
     favicon_path = static_dir + "favicon.svg"
     manifest_path = static_dir + "site.webmanifest"
-    html_paths = [n for n in names if n.lower().endswith((".html", ".htm"))]
     changed = set()
     for item in zin.infolist():
         data = zin.read(item.filename)
-        if item.filename == favicon_path or item.filename == manifest_path:
+        if item.filename in (favicon_path, manifest_path):
             continue
         if item.filename.lower().endswith((".html", ".htm")):
-            text = data.decode("utf-8", errors="replace")
+            page = data.decode("utf-8", errors="replace")
             tags = (
-                '<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">\\n'
-                '<link rel="manifest" href="/static/site.webmanifest">\\n'
-                '<meta name="theme-color" content="#07132f">\\n'
+                '<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">\n'
+                '<link rel="manifest" href="/static/site.webmanifest">\n'
+                '<meta name="theme-color" content="#07132f">\n'
             )
-            if 'rel="icon"' not in text and "rel='icon'" not in text:
-                text, count = re.subn(r"(<head\\b[^>]*>)", r"\\1\\n" + tags, text, count=1, flags=re.I)
+            if 'rel="icon"' not in page and "rel='icon'" not in page:
+                page, count = re.subn(
+                    r"(<head\b[^>]*>)",
+                    lambda match: match.group(1) + "\n" + tags,
+                    page, count=1, flags=re.I
+                )
                 if count:
-                    data = text.encode("utf-8")
+                    data = page.encode("utf-8")
                     changed.add(item.filename)
         zout.writestr(item, data)
     zout.writestr(favicon_path, logo)
