@@ -1,4 +1,4 @@
-name: Add JOKER website icon
+name: Build JOKER NOCONFIG ZIP
 on:
   push:
     branches: [main]
@@ -18,14 +18,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Patch the importable project archive
+      - name: Add website icon and mobile manifest
         run: |
           python scripts/add_joker_branding.py
           unzip -t Joker.zip
-      - name: Commit updated archive
+      - name: Upload complete NOCONFIG package
+        uses: actions/upload-artifact@v4
+        with:
+          name: JOKER-NOCONFIG-BRANDED
+          path: Joker.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Commit updated project archive
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Joker.zip
-          git commit -m "Add JOKER favicon and mobile web app branding"
+          git commit -m "Add JOKER favicon and mobile web app branding" || echo "No archive changes to commit"
           git push
